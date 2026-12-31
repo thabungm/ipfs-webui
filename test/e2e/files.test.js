@@ -1,10 +1,11 @@
-import { test, expect } from './setup/coverage.js'
+import { test, expect, generateUUID } from './setup/coverage.js'
 import { fixtureData } from './fixtures/index.js'
-import { files, explore, nav, dismissImportNotification } from './setup/locators.js'
+import { files, explore, nav, importNotification, dismissImportNotification } from './setup/locators.js'
 import { selectViewMode, toggleSearchFilter } from '../helpers/grid'
 import all from 'it-all'
 import filesize from 'filesize'
 import * as kuboRpcModule from 'kubo-rpc-client'
+import { randomBytes } from 'node:crypto'
 
 test.describe('Files screen', () => {
   test.beforeEach(async ({ page }) => {
@@ -297,6 +298,188 @@ test.describe('Files screen', () => {
 
     // confirm navigation back to files root
     await page.waitForURL('/#/files')
+  })
+
+  test.describe('Import from IPFS: download everything option', () => {
+    // inline CID for "hello world": no network needed, and `refs` yields nothing
+    const helloPath = '/ipfs/bafkqac3imvwgy3zao5xxe3de'
+
+    const openImportFromIpfs = async (page) => {
+      await files.importButton(page).click()
+      await files.addByPathOption(page).click()
+      await expect(files.dialogInput(page, 'path')).toBeVisible()
+    }
+    const importTitle = (page) => importNotification.container(page).locator('.fileImportStatusButton span').first()
+    // the real input is off-screen, so tests click the label and assert on the input
+    const downloadAllInput = (page) => files.addByPathDownloadAll(page).locator('input[type="checkbox"]')
+    const importButtonInDialog = (page) => files.dialog(page).getByRole('button', { name: 'Import' })
+
+    // each test works in its own folder, so parallel tests never share rows
+    const openUniqueFolder = async (page, ipfs) => {
+      const folder = '/import-full-tree-' + generateUUID()
+      await ipfs.files.mkdir(folder)
+      await page.goto('/#/files' + folder)
+      await expect(files.importButton(page)).toBeVisible()
+      return folder
+    }
+
+    test('Import from IPFS shows a download-everything option, off by default (import-full-tree AC1)', async ({ page }) => {
+      await openImportFromIpfs(page)
+      await expect(files.addByPathDownloadAll(page)).toBeVisible()
+      await expect(downloadAllInput(page)).not.toBeChecked()
+
+      // it can be turned on
+      await files.addByPathDownloadAll(page).click()
+      await expect(downloadAllInput(page)).toBeChecked()
+
+      // and starts unchecked again the next time the dialog opens
+      await files.dialog(page).getByRole('button', { name: 'Cancel' }).click()
+      await expect(files.dialog(page)).toBeHidden()
+      await openImportFromIpfs(page)
+      await expect(downloadAllInput(page)).not.toBeChecked()
+    })
+
+    test('Import from IPFS downloads the full tree when the option is on (import-full-tree AC2)', async ({ page, ipfs, peerNode, peerAddr }) => {
+      test.slow()
+      // several blocks that only the peer node has
+      const { cid } = await peerNode.api.add(randomBytes(700 * 1024), { cidVersion: 1 })
+      await ipfs.swarm.connect(peerAddr)
+
+      const folder = await openUniqueFolder(page, ipfs)
+      const name = `full-${generateUUID()}.bin`
+      try {
+        await openImportFromIpfs(page)
+        await files.dialogInput(page, 'path').fill(`/ipfs/${cid}`)
+        await files.dialogInput(page, 'name').fill(name)
+        await files.addByPathDownloadAll(page).click()
+        await importButtonInDialog(page).click()
+
+        await expect(importTitle(page)).toHaveText('Imported 1 item', { timeout: 20000 })
+        await expect(files.fileRow(page, name)).toBeVisible()
+
+        // every block of the item is now in the local repo
+        await expect.poll(async () => (await ipfs.files.stat(`${folder}/${name}`, { withLocal: true })).local, { timeout: 10000 }).toBe(true)
+      } finally {
+        await ipfs.files.rm(folder, { recursive: true }).catch(() => {})
+      }
+    })
+
+    test('Import from IPFS stays lazy when the option is off (import-full-tree AC3)', async ({ page, ipfs, peerNode, peerAddr }) => {
+      test.slow()
+      const { cid } = await peerNode.api.add(randomBytes(700 * 1024), { cidVersion: 1 })
+      await ipfs.swarm.connect(peerAddr)
+
+      const folder = await openUniqueFolder(page, ipfs)
+      const name = `lazy-${generateUUID()}.bin`
+      try {
+        await openImportFromIpfs(page)
+        await files.dialogInput(page, 'path').fill(`/ipfs/${cid}`)
+        await files.dialogInput(page, 'name').fill(name)
+        await importButtonInDialog(page).click()
+
+        await expect(importTitle(page)).toHaveText('Imported 1 item', { timeout: 20000 })
+        await expect(files.fileRow(page, name)).toBeVisible()
+
+        // only the root block was fetched (Kubo omits `Local` when it is false)
+        const stat = await ipfs.files.stat(`${folder}/${name}`, { withLocal: true })
+        expect(stat.withLocality).toBe(true)
+        expect(Boolean(stat.local)).toBe(false)
+      } finally {
+        await ipfs.files.rm(folder, { recursive: true }).catch(() => {})
+      }
+    })
+
+    test('Import from IPFS reports a failed full import and recovers (import-full-tree AC4)', async ({ page, ipfs }) => {
+      const invalidPath = `${helloPath}/404`
+      const folder = await openUniqueFolder(page, ipfs)
+      const name = `ok-${generateUUID()}.txt`
+      try {
+        await openImportFromIpfs(page)
+        await files.dialogInput(page, 'path').fill(invalidPath)
+        await files.addByPathDownloadAll(page).click()
+        await files.dialogInput(page, 'path').press('Enter')
+
+        const notification = importNotification.container(page)
+        await expect(importTitle(page)).toHaveText('Failed to import 1 item', { timeout: 30000 })
+        await expect(page.locator('.fileImportStatusError')).toBeVisible()
+        await expect(notification.locator('.fileImportStatusName').filter({ hasText: invalidPath })).toBeVisible()
+        await expect(notification.locator('.dark-red.f7')).toContainText('cp: cannot get node from path')
+        await expect(importTitle(page)).not.toHaveText(/Importing/)
+        await expect(files.fileRowByTestId(page)).toHaveCount(0)
+
+        // the next (lazy) import and the list refresh still work
+        await openImportFromIpfs(page)
+        await files.dialogInput(page, 'path').fill(helloPath)
+        await files.dialogInput(page, 'name').fill(name)
+        await files.dialogInput(page, 'name').press('Enter')
+
+        await expect(importTitle(page)).toHaveText('Imported 1 item', { timeout: 30000 })
+        await expect(files.fileRow(page, name)).toBeVisible()
+        await expect(files.fileRowByTestId(page)).toHaveCount(1)
+      } finally {
+        await ipfs.files.rm(folder, { recursive: true }).catch(() => {})
+      }
+    })
+
+    test('Import from IPFS: closing the panel during a full download dismisses it cleanly (import-full-tree AC7)', async ({ page, ipfs }) => {
+      // hold the node's refs request so the download is still running when the panel closes
+      let release
+      const gate = new Promise((resolve) => { release = resolve })
+      let seen
+      const refsSeen = new Promise((resolve) => { seen = resolve })
+      const refsUrl = /\/api\/v0\/refs\?/
+      const holdRefs = async (route) => {
+        seen()
+        await gate
+        await route.continue()
+      }
+      await page.route(refsUrl, holdRefs)
+
+      const folder = await openUniqueFolder(page, ipfs)
+      const id = generateUUID()
+      const held = `held-${id}.txt`
+      const marker = `marker-${id}.txt`
+      const after = `after-${id}.txt`
+      try {
+        await openImportFromIpfs(page)
+        await files.dialogInput(page, 'path').fill(helloPath)
+        await files.dialogInput(page, 'name').fill(held)
+        await files.addByPathDownloadAll(page).click()
+        await files.dialogInput(page, 'name').press('Enter')
+
+        await refsSeen
+        await expect(importTitle(page)).toHaveText(/^Importing 1 item/)
+        await expect(files.fileRow(page, held)).toBeVisible()
+
+        await importNotification.closeButton(page).click()
+        await expect(importNotification.container(page)).toBeHidden()
+
+        // the page doesn't poll, so only the dismissed job's final refresh can list this file
+        await ipfs.files.write(`${folder}/${marker}`, new TextEncoder().encode('marker'), { create: true })
+        release()
+        await expect(files.fileRow(page, marker)).toBeVisible({ timeout: 15000 })
+        await expect(importNotification.container(page)).toBeHidden()
+
+        // the next import is counted on its own
+        await openImportFromIpfs(page)
+        await files.dialogInput(page, 'path').fill(helloPath)
+        await files.dialogInput(page, 'name').fill(after)
+        await files.dialogInput(page, 'name').press('Enter')
+
+        await expect(importTitle(page)).toHaveText('Imported 1 item', { timeout: 30000 })
+        const drawerButton = importNotification.container(page).locator('.fileImportStatusButton')
+        if (await drawerButton.getAttribute('aria-expanded') !== 'true') {
+          await drawerButton.click()
+        }
+        const names = importNotification.container(page).locator('.fileImportStatusName')
+        await expect(names).toHaveCount(1)
+        await expect(names).toHaveText(after)
+      } finally {
+        release()
+        await page.unroute(refsUrl, holdRefs).catch(() => {})
+        await ipfs.files.rm(folder, { recursive: true }).catch(() => {})
+      }
+    })
   })
 
   test.describe('Search filter', () => {

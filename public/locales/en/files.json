@@ -88,6 +88,7 @@
     "preloadNote": "NOTE: Imported path is lazy-loaded by default, and will be retrieved on-demand as you browse it. To proactively prefetch imported path to the local Datastore, choose \u201cDownload\u201d from the context menu.",
     "importPathPlaceholder": "Path, CID, or URL (required)",
     "namePlaceholder": "Name (optional)",
+    "downloadAll": "Download all of the content to this node now (large items can take a while)",
     "examples": "Examples:"
   },
   "addByCarModal": {

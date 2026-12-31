@@ -70,8 +70,8 @@ class Modals extends React.Component {
     command: 'ipfs --help'
   }
 
-  onAddByPath = (path, name) => {
-    this.props.onAddByPath(path, name)
+  onAddByPath = (path, name, options) => {
+    this.props.onAddByPath(path, name, options)
     this.leave()
   }
 

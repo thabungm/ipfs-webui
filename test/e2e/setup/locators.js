@@ -26,6 +26,7 @@ export const files = {
   addFileOption: (page) => page.locator('button#add-file'),
   addFolderOption: (page) => page.locator('button#add-folder'),
   addByPathOption: (page) => page.locator('button#add-by-path'),
+  addByPathDownloadAll: (page) => page.getByTestId('add-by-path-download-all'),
   addNewFolderOption: (page) => page.locator('button#add-new-folder'),
   filesList: (page) => page.locator('.FilesList'),
   filesGrid: (page) => page.locator('.files-grid'),

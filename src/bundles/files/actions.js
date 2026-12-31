@@ -455,8 +455,11 @@ const actions = () => ({
    * @param {string} root
    * @param {string} src
    * @param {string} name
+   * @param {Object} args
+   * @param {boolean} [args.downloadAll] - also fetch every block under `src`
+   * into the local node, instead of only the root block (lazy copy)
    */
-  doFilesAddPath: (root, src, name = '') => spawn(ACTIONS.ADD_BY_PATH, async function * (ipfs, { store }) {
+  doFilesAddPath: (root, src, name = '', { downloadAll = false } = {}) => spawn(ACTIONS.ADD_BY_PATH, async function * (ipfs, { store }) {
     ensureMFS(store)
 
     let srcPath = src
@@ -485,6 +488,19 @@ const actions = () => ({
 
     try {
       await ipfs.files.cp(srcPath, dst)
+
+      if (downloadAll) {
+        // `files cp` is a lazy copy that only fetches the root block. List the
+        // item right away, then walk the whole DAG so every block is fetched
+        // into the local repo (the MFS entry already protects them from GC).
+        await store.doFilesFetch()
+        for await (const { err } of ipfs.refs(srcPath, { recursive: true, unique: true })) {
+          if (err) {
+            throw new Error(String(err))
+          }
+        }
+      }
+
       yield { entries, progress: 100 }
       return entries
     } finally {

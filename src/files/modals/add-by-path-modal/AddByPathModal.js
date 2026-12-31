@@ -5,6 +5,7 @@ import { Modal, ModalActions, ModalBody } from '../../../components/modal/modal'
 import { withTranslation } from 'react-i18next'
 import { isValidIpfsPath, normalizeToPath } from '../../../lib/ipfs-path.js'
 import Icon from '../../../icons/StrokeDecentralization.js'
+import Checkbox from '../../../components/checkbox/Checkbox.js'
 
 class AddByPathModal extends React.Component {
   static propTypes = {
@@ -19,7 +20,8 @@ class AddByPathModal extends React.Component {
 
   state = {
     path: '',
-    name: ''
+    name: '',
+    downloadAll: false
   }
 
   onChange = (event) => {
@@ -29,6 +31,10 @@ class AddByPathModal extends React.Component {
     this.setState({ [name]: value })
   }
 
+  onDownloadAllChange = (downloadAll) => {
+    this.setState({ downloadAll })
+  }
+
   onSubmit = () => {
     let { path, name } = this.state
     if (isValidIpfsPath(path)) {
@@ -36,7 +42,7 @@ class AddByPathModal extends React.Component {
       path = normalizeToPath(path)
       // avoid issues with paths by forcing a flat filename without leading/trailing spaces
       name = name.replaceAll('/', '_').trim()
-      this.props.onSubmit(path, name)
+      this.props.onSubmit(path, name, { downloadAll: this.state.downloadAll })
     }
   }
 
@@ -101,6 +107,14 @@ class AddByPathModal extends React.Component {
             name='name'
             className='input-reset charcoal ba b--black-20 br1 pa2 mb2 db w-90 center focus-outline'
             type='text' />
+
+          <div className='w-90 center tl mb2'>
+            <Checkbox
+              data-testid='add-by-path-download-all'
+              checked={this.state.downloadAll}
+              onChange={this.onDownloadAllChange}
+              label={t('addByPathModal.downloadAll')} />
+          </div>
 
           <div className='mt3 mb3 flex flex-column items-center'>
             <p className='mt0 charcoal tl w-90'>{t('addByPathModal.preloadNote')}</p>

@@ -180,6 +180,13 @@ export default createFilesBundle
  * @returns {Model}
  */
 const updateJob = (state, task, type) => {
+  // CLEAR_ALL (closing the import status panel) drops jobs that are still
+  // running. Ignore their later updates instead of failing to find them, so a
+  // dismissed job finishes quietly (its `finally` still runs) and stays dismissed.
+  if ((task.status === 'Send' || task.status === 'Exit') && !state.pending.some($ => $.id === task.id)) {
+    return state
+  }
+
   switch (task.status) {
     case 'Init': {
       return {

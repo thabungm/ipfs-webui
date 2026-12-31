@@ -149,7 +149,7 @@ const FilesPage = ({
   }, [files?.parentPath, doUpdateHash])
 
   // errors are tracked in redux via filesErrors, catch here to prevent unhandled rejection crash
-  const onAddByPath = (path, name) => doFilesAddPath(files.path, path, name).catch(() => {})
+  const onAddByPath = (path, name, options) => doFilesAddPath(files.path, path, name, options).catch(() => {})
   /**
    *
    * @param {File} file
